@@ -10,6 +10,7 @@ import type {
   InitResponse,
   LeaderboardResponse,
   LeaderboardScope,
+  Mode,
   ShareResponse,
 } from '../shared/api';
 
@@ -41,11 +42,13 @@ export const sendAnswer = (answer: AnswerRequest): Promise<AnswerResponse> =>
   request('/api/answer', answer);
 
 export const fetchLeaderboard = (
-  scope: LeaderboardScope
-): Promise<LeaderboardResponse> => request(`/api/leaderboard?scope=${scope}`);
+  scope: LeaderboardScope,
+  mode: Mode
+): Promise<LeaderboardResponse> =>
+  request(`/api/leaderboard?scope=${scope}&mode=${mode}`);
 
-export const sendShare = (): Promise<ShareResponse> =>
-  request('/api/share', {});
+export const sendShare = (mode: Mode): Promise<ShareResponse> =>
+  request('/api/share', { mode });
 
 // ---------- Reddit client effects ----------
 // Each is wrapped so the UI still works in a plain browser tab (local preview).

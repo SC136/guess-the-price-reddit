@@ -5,18 +5,23 @@ import type {
   ErrorResponse,
   InitResponse,
   LeaderboardResponse,
+  Mode,
   PublicRound,
+  Reveal,
   ShareResponse,
+  Summary,
 } from '../../shared/api';
+import { isMode } from '../../shared/api';
 import { isCurrency } from '../../shared/format';
 import { validGuess } from '../../shared/pricing';
 import { dayForPost, todayKey, type Day } from '../core/daily';
 import {
+  loadAllReveals,
+  loadAllSummaries,
   loadLeaderboard,
   loadMe,
-  loadReveals,
-  loadSummary,
-  playersOn,
+  optionsFor,
+  playersPerMode,
   recordAnswer,
   scoreOnly,
   shareResult,
@@ -26,14 +31,24 @@ export const api = new Hono();
 
 const fail = (message: string): ErrorResponse => ({ status: 'error', message });
 
-/** Strips the price and store link, which stay on the server until the round is answered. */
+const NO_REVEALS: Record<Mode, Reveal[]> = { pick: [], exact: [] };
+const NO_SUMMARIES: Record<Mode, Summary | null> = { pick: null, exact: null };
+
+/**
+ * Strips the price and store link, which stay on the server until the round is answered.
+ * The pick-the-price choices are included in both currencies, so switching is instant.
+ */
 const publicRounds = (day: Day): PublicRound[] =>
-  day.rounds.map(({ id, name, description, category, imageUrl }) => ({
+  day.rounds.map(({ id, name, description, category, imageUrl }, index) => ({
     id,
     name,
     description,
     category,
     imageUrl,
+    options: {
+      INR: optionsFor(day, index, 'INR'),
+      USD: optionsFor(day, index, 'USD'),
+    },
   }));
 
 api.get('/init', async (c) => {
@@ -44,11 +59,11 @@ api.get('/init', async (c) => {
     dayForPost(postId),
     reddit.getCurrentUsername(),
   ]);
-  const [reveals, summary, me, playersToday] = await Promise.all([
-    username ? loadReveals(day, username) : [],
-    username ? loadSummary(day, username) : null,
+  const [reveals, summaries, me, players] = await Promise.all([
+    username ? loadAllReveals(day, username) : NO_REVEALS,
+    username ? loadAllSummaries(day, username) : NO_SUMMARIES,
     loadMe(username),
-    playersOn(day.date),
+    playersPerMode(day.date),
   ]);
 
   return c.json<InitResponse>({
@@ -60,8 +75,8 @@ api.get('/init', async (c) => {
     rounds: publicRounds(day),
     reveals,
     me,
-    playersToday,
-    summary,
+    players,
+    summaries,
   });
 });
 
@@ -69,8 +84,14 @@ api.post('/answer', async (c) => {
   const { postId } = context;
   if (!postId) return c.json(fail('This only works inside a post.'), 400);
 
-  const body: { index?: unknown; guess?: unknown; currency?: unknown } =
-    await c.req.json();
+  const body: {
+    mode?: unknown;
+    index?: unknown;
+    guess?: unknown;
+    currency?: unknown;
+  } = await c.req.json();
+  if (!isMode(body.mode)) return c.json(fail('Unknown game mode.'), 400);
+  const mode = body.mode;
   const currency = isCurrency(body.currency) ? body.currency : 'INR';
   const guess = validGuess(body.guess);
   const index = typeof body.index === 'number' ? body.index : -1;
@@ -84,25 +105,42 @@ api.post('/answer', async (c) => {
   ]);
 
   if (!username) {
-    const reveal = scoreOnly(day, index, guess, currency);
-    if (!reveal) return c.json(fail('That round does not exist.'), 400);
-    return c.json<AnswerResponse>({
-      reveal,
-      me: await loadMe(undefined),
-      summary: null,
-    });
+    const outcome = scoreOnly(day, mode, index, guess, currency);
+    if (outcome.kind === 'ok') {
+      return c.json<AnswerResponse>({
+        reveal: outcome.reveal,
+        me: await loadMe(undefined),
+        summary: null,
+      });
+    }
+    if (outcome.kind === 'not-an-option') {
+      return c.json(fail('Pick one of the four prices.'), 400);
+    }
+    return c.json(fail('That round does not exist.'), 400);
   }
 
-  const outcome = await recordAnswer(day, username, index, guess, currency);
+  const outcome = await recordAnswer(
+    day,
+    username,
+    mode,
+    index,
+    guess,
+    currency
+  );
   if (outcome.kind === 'no-round') {
     return c.json(fail('That round does not exist.'), 400);
+  }
+  if (outcome.kind === 'not-an-option') {
+    return c.json(fail('Pick one of the four prices.'), 400);
   }
   if (outcome.kind === 'out-of-turn') {
     return c.json(fail('That round was already answered.'), 409);
   }
   const [me, summary] = await Promise.all([
     loadMe(username),
-    outcome.finished ? loadSummary(day, username) : null,
+    outcome.finished
+      ? loadAllSummaries(day, username).then((all) => all[mode])
+      : null,
   ]);
   return c.json<AnswerResponse>({ reveal: outcome.reveal, me, summary });
 });
@@ -112,18 +150,23 @@ api.get('/leaderboard', async (c) => {
   if (!postId) return c.json(fail('This only works inside a post.'), 400);
 
   const scope = c.req.query('scope') === 'all' ? 'all' : 'day';
+  const requested = c.req.query('mode');
+  const mode: Mode = isMode(requested) ? requested : 'exact';
   const [day, username] = await Promise.all([
     dayForPost(postId),
     reddit.getCurrentUsername(),
   ]);
   return c.json<LeaderboardResponse>(
-    await loadLeaderboard(scope, day.date, username)
+    await loadLeaderboard(scope, mode, day.date, username)
   );
 });
 
 api.post('/share', async (c) => {
   const { postId } = context;
   if (!postId) return c.json(fail('This only works inside a post.'), 400);
+
+  const body: { mode?: unknown } = await c.req.json();
+  if (!isMode(body.mode)) return c.json(fail('Unknown game mode.'), 400);
 
   const username = await reddit.getCurrentUsername();
   if (!username) {
@@ -134,7 +177,9 @@ api.post('/share', async (c) => {
   }
   try {
     const day = await dayForPost(postId);
-    return c.json<ShareResponse>(await shareResult(day, username, postId));
+    return c.json<ShareResponse>(
+      await shareResult(day, body.mode, username, postId)
+    );
   } catch (error) {
     console.error(`Could not post a score comment: ${error}`);
     return c.json<ShareResponse>({

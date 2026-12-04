@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  CURRENCIES,
-  groupDigits,
-  inWords,
-  type Currency,
-} from '../../shared/format';
+import { groupDigits, inWords, type Currency } from '../../shared/format';
+import { CurrencySwitch } from './CurrencySwitch';
 
 const MAX_DIGITS = 9;
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'back'];
-const CURRENCY_ORDER: Currency[] = ['INR', 'USD'];
 
 type GuessPadProps = {
   busy: boolean;
@@ -71,25 +66,12 @@ export const GuessPad = ({
     <div className="pad">
       {showHint && (
         <p className="hint">
-          Guess in rupees or dollars. The closer you are, the more you score.
+          Guess the real price in rupees or dollars. The closer you are, the
+          more you score.
         </p>
       )}
       <div className="readout">
-        <div className="currency" role="group" aria-label="Currency">
-          {CURRENCY_ORDER.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className="currency-option"
-              aria-pressed={option === currency}
-              aria-label={`Guess in ${CURRENCIES[option].name}`}
-              disabled={busy}
-              onClick={() => switchTo(option)}
-            >
-              {CURRENCIES[option].symbol}
-            </button>
-          ))}
-        </div>
+        <CurrencySwitch value={currency} disabled={busy} onChange={switchTo} />
         <div className="readout-text" aria-live="polite">
           {digits ? (
             <>
@@ -100,7 +82,7 @@ export const GuessPad = ({
             </>
           ) : (
             <span className="readout-value is-empty">
-              Price in {CURRENCIES[currency].name}?
+              Price in {currency === 'INR' ? 'rupees' : 'dollars'}?
             </span>
           )}
         </div>

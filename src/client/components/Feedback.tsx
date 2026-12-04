@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { Reveal } from '../../shared/api';
+import type { Mode, Reveal } from '../../shared/api';
 import { formatPoints, formatPrice, storeName } from '../../shared/format';
 import { guessVerdict } from '../../shared/pricing';
 import { useCountUp } from '../hooks';
@@ -67,20 +67,28 @@ const CrowdLine = ({ reveal }: { reveal: Reveal }) => {
 };
 
 type FeedbackProps = {
+  mode: Mode;
   reveal: Reveal;
   isLast: boolean;
   onNext: () => void;
 };
 
-export const Feedback = ({ reveal, isLast, onNext }: FeedbackProps) => {
+export const Feedback = ({ mode, reveal, isLast, onNext }: FeedbackProps) => {
   const shownPoints = useCountUp(reveal.points);
-  const { title, tone } = guessVerdict(reveal.error);
   const nextRef = useRef<HTMLButtonElement>(null);
 
   // Focus "Next" so Enter or Space continues without reaching for the mouse.
   useEffect(() => {
     nextRef.current?.focus({ preventScroll: true });
   }, []);
+
+  const pick = mode === 'pick';
+  const { title, tone } = pick
+    ? {
+        title: reveal.correct ? 'Correct!' : 'Not this one',
+        tone: reveal.correct ? ('good' as const) : ('bad' as const),
+      }
+    : guessVerdict(reveal.error);
 
   return (
     <section className={`feedback is-${tone}`} aria-live="polite">
@@ -95,16 +103,20 @@ export const Feedback = ({ reveal, isLast, onNext }: FeedbackProps) => {
           <dd className="num">{formatPrice(reveal.actual, reveal.currency)}</dd>
         </div>
         <div className="stat">
-          <dt>Your guess</dt>
+          <dt>{pick ? 'Your pick' : 'Your guess'}</dt>
           <dd className="num">
             {formatPrice(reveal.guess, reveal.currency)}
-            <small>{offBy(reveal)}</small>
+            {!pick && <small>{offBy(reveal)}</small>}
           </dd>
         </div>
       </dl>
 
-      <Scale reveal={reveal} />
-      <CrowdLine reveal={reveal} />
+      {!pick && (
+        <>
+          <Scale reveal={reveal} />
+          <CrowdLine reveal={reveal} />
+        </>
+      )}
 
       <div className="feedback-actions">
         <button

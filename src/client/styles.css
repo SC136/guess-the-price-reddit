@@ -898,3 +898,159 @@ button {
     transition: none !important;
   }
 }
+
+/* ---------- Mode chooser ---------- */
+
+.chooser-head {
+  display: grid;
+  gap: 6px;
+  padding: 6px 2px 2px;
+  text-align: center;
+}
+.chooser-head h2 {
+  font-size: clamp(1.5rem, 6vw, 1.9rem);
+  letter-spacing: -0.01em;
+}
+.mode-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+}
+.mode-card {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 16px 16px 14px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: var(--shadow);
+  transition: transform 0.12s ease;
+}
+.mode-card:hover {
+  transform: translateY(-2px);
+}
+.mode-card:active {
+  transform: translateY(1px);
+}
+.mode-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mode-title {
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+.mode-tag {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.mode-blurb {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+.mode-status {
+  font-weight: 800;
+  color: var(--ink);
+}
+.mode-card.is-done .mode-status {
+  color: var(--good);
+}
+.mode-meta {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* ---------- Pick the price ---------- */
+
+.pick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.18);
+}
+.pick-question {
+  padding-left: 8px;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.choice {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: clamp(56px, 10dvh, 80px);
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: clamp(1.05rem, 4.6vw, 1.35rem);
+  font-weight: 800;
+  box-shadow: 0 4px 0 var(--edge);
+  transition:
+    transform 0.06s ease,
+    box-shadow 0.06s ease;
+}
+.choice:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--edge);
+}
+.choice:disabled {
+  opacity: 0.6;
+}
+.choice kbd {
+  position: absolute;
+  top: 6px;
+  left: 9px;
+  font:
+    700 0.68rem/1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  color: var(--ink-soft);
+  opacity: 0.7;
+}
+
+/* ---------- Game header and tabs ---------- */
+
+.hud-back {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 0.85rem;
+}
+.hud-back:disabled {
+  visibility: hidden;
+}
+.modes-link {
+  align-self: center;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  box-shadow: none;
+  text-decoration: underline;
+}
+.tabs-small .tab {
+  min-height: 34px;
+  font-size: 0.85rem;
+}

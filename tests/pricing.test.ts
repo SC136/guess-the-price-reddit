@@ -6,6 +6,7 @@ import {
   inWords,
   isCurrency,
 } from '../src/shared/format.ts';
+import { generateOptions } from '../src/shared/options.ts';
 import {
   guessVerdict,
   rankFor,
@@ -73,4 +74,35 @@ test('dollar mode converts, formats and scores on the same scale', () => {
     scoreGuess(Math.round(dollars * 1.1), dollars).points,
     scoreGuess(494890, 449900).points
   );
+});
+
+test('pick-the-price choices: four distinct prices including the real one, same every time', () => {
+  const again = (seed: number) => {
+    let s = seed;
+    return () => {
+      s = (s * 16807) % 2147483647;
+      return s / 2147483647;
+    };
+  };
+  for (const actual of [1080, 2099, 49999, 449900, 4786, 11]) {
+    const options = generateOptions(actual, 4, again(7));
+    assert.equal(options.length, 4);
+    assert.ok(
+      options.includes(actual),
+      `${actual} should be among the choices`
+    );
+    assert.equal(new Set(options).size, 4);
+    assert.deepEqual(generateOptions(actual, 4, again(7)), options);
+  }
+});
+
+test("pick-the-price choices keep the real price's style", () => {
+  const options = generateOptions(449900, 4, () => 0.5);
+  // A price ending in 900 should not stand out: every choice ends in 900 or 0.
+  for (const option of options) {
+    assert.ok(
+      option % 100 === 0 || option % 100 === 900 || option % 10 === 0,
+      `${option}`
+    );
+  }
 });

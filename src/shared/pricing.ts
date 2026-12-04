@@ -1,8 +1,14 @@
 // Pure scoring logic shared by the server (which decides scores) and the client (which
 // only uses it to word and colour results).
 
+/** Rounds in each mode. */
 export const ROUNDS_PER_DAY = 5;
+/** Each mode gets its own products, so playing one never reveals the other's answers. */
+export const PRODUCTS_PER_DAY = ROUNDS_PER_DAY * 2;
 export const MAX_POINTS = 1000;
+/** "Pick the price": a flat reward for the right choice. */
+export const PICK_POINTS = 100;
+export const PICK_CHOICES = 4;
 export const MAX_GUESS = 999_999_999;
 
 export type Direction = 'high' | 'low' | 'exact';

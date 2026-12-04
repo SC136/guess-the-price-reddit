@@ -1,28 +1,48 @@
 import { useEffect, useState } from 'react';
-import type { LeaderboardResponse, LeaderboardScope } from '../../shared/api';
+import type {
+  LeaderboardResponse,
+  LeaderboardScope,
+  Mode,
+} from '../../shared/api';
 import { formatPoints } from '../../shared/format';
 import { fetchLeaderboard } from '../platform';
 
-const TABS: { scope: LeaderboardScope; label: string }[] = [
-  { scope: 'day', label: 'This game' },
+const SCOPES: { scope: LeaderboardScope; label: string }[] = [
+  { scope: 'day', label: 'Today' },
   { scope: 'all', label: 'All time' },
 ];
 
-type Loaded = { scope: LeaderboardScope; data: LeaderboardResponse | null };
+const MODES: { mode: Mode; label: string }[] = [
+  { mode: 'pick', label: 'Pick the price' },
+  { mode: 'exact', label: 'Exact guess' },
+];
 
-export const Leaderboard = ({ onClose }: { onClose: () => void }) => {
+type Loaded = {
+  key: string;
+  data: LeaderboardResponse | null;
+};
+
+export const Leaderboard = ({
+  mode: initialMode,
+  onClose,
+}: {
+  mode: Mode;
+  onClose: () => void;
+}) => {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [scope, setScope] = useState<LeaderboardScope>('day');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const key = `${scope}:${mode}`;
 
   useEffect(() => {
     let current = true;
-    fetchLeaderboard(scope)
-      .then((data) => current && setLoaded({ scope, data }))
-      .catch(() => current && setLoaded({ scope, data: null }));
+    fetchLeaderboard(scope, mode)
+      .then((data) => current && setLoaded({ key, data }))
+      .catch(() => current && setLoaded({ key, data: null }));
     return () => {
       current = false;
     };
-  }, [scope]);
+  }, [scope, mode, key]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -32,7 +52,7 @@ export const Leaderboard = ({ onClose }: { onClose: () => void }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const ready = loaded?.scope === scope ? loaded : null;
+  const ready = loaded?.key === key ? loaded : null;
   const board = ready?.data ?? null;
   const meInTop = board?.top.some((row) => row.username === board.me?.username);
 
@@ -51,17 +71,31 @@ export const Leaderboard = ({ onClose }: { onClose: () => void }) => {
             Close
           </button>
         </div>
-        <div className="tabs" role="tablist">
-          {TABS.map((tab) => (
+        <div className="tabs" role="tablist" aria-label="Game">
+          {MODES.map((option) => (
             <button
-              key={tab.scope}
+              key={option.mode}
               type="button"
               role="tab"
               className="tab"
-              aria-selected={scope === tab.scope}
-              onClick={() => setScope(tab.scope)}
+              aria-selected={mode === option.mode}
+              onClick={() => setMode(option.mode)}
             >
-              {tab.label}
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <div className="tabs tabs-small" role="tablist" aria-label="Period">
+          {SCOPES.map((option) => (
+            <button
+              key={option.scope}
+              type="button"
+              role="tab"
+              className="tab"
+              aria-selected={scope === option.scope}
+              onClick={() => setScope(option.scope)}
+            >
+              {option.label}
             </button>
           ))}
         </div>

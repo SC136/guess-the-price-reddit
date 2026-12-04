@@ -1,10 +1,18 @@
 import { useState } from 'react';
-import type { InitResponse, Reveal, Summary } from '../../shared/api';
+import {
+  productIndex,
+  type InitResponse,
+  type Mode,
+  type Reveal,
+  type Summary,
+} from '../../shared/api';
 import { formatPoints, formatPrice } from '../../shared/format';
 import {
   guessVerdict,
   MAX_POINTS,
+  PICK_POINTS,
   rankFor,
+  ROUNDS_PER_DAY,
   squareFor,
 } from '../../shared/pricing';
 import { useCountdown, useCountUp } from '../hooks';
@@ -14,25 +22,42 @@ import { ProductImage } from './Product';
 
 type ResultsProps = {
   game: InitResponse;
+  mode: Mode;
   reveals: Reveal[];
   summary: Summary | null;
+  /** Back to the mode chooser, to play the other mode. */
+  onModes: () => void;
 };
 
-/** The single end screen: score, how you compare, each product, and one next step. */
-export const Results = ({ game, reveals, summary }: ResultsProps) => {
+const MODE_NAME: Record<Mode, string> = {
+  pick: 'Pick the price',
+  exact: 'Exact guess',
+};
+
+/** The end of one mode: score, how you compare, each product, and the next step. */
+export const Results = ({
+  game,
+  mode,
+  reveals,
+  summary,
+  onModes,
+}: ResultsProps) => {
   const total = reveals.reduce((sum, reveal) => sum + reveal.points, 0);
-  const max = reveals.length * MAX_POINTS;
+  const perRound = mode === 'pick' ? PICK_POINTS : MAX_POINTS;
+  const max = ROUNDS_PER_DAY * perRound;
   const shownTotal = useCountUp(total, 900);
   const countdown = useCountdown();
   const [showBoard, setShowBoard] = useState(false);
   const [shared, setShared] = useState(summary?.shared ?? false);
   const [sharing, setSharing] = useState(false);
   const signedIn = game.me.username !== null;
+  const otherMode: Mode = mode === 'pick' ? 'exact' : 'pick';
+  const otherDone = game.reveals[otherMode].length >= ROUNDS_PER_DAY;
 
   const share = async () => {
     setSharing(true);
     try {
-      const result = await sendShare();
+      const result = await sendShare(mode);
       toast(result.message);
       if (result.ok) setShared(true);
     } catch {
@@ -42,20 +67,28 @@ export const Results = ({ game, reveals, summary }: ResultsProps) => {
     }
   };
 
+  const squares =
+    mode === 'pick'
+      ? reveals.map((reveal) => (reveal.correct ? '🟩' : '🟥')).join('')
+      : reveals.map((reveal) => squareFor(reveal.error)).join('');
+
   return (
     <div className="screen">
       <section className="end-card">
-        <p className="end-kicker">Guess the Price #{game.day.number}</p>
-        <h2>{rankFor(max ? total / max : 0)}</h2>
+        <p className="end-kicker">
+          Guess the Price #{game.day.number} · {MODE_NAME[mode]}
+        </p>
+        <h2>
+          {mode === 'pick'
+            ? `${reveals.filter((r) => r.correct).length} of ${ROUNDS_PER_DAY} right`
+            : rankFor(max ? total / max : 0)}
+        </h2>
         <p className="end-score">
           <strong className="num">{formatPoints(shownTotal)}</strong>
           <span className="num"> / {formatPoints(max)}</span>
         </p>
-        <p
-          className="squares"
-          aria-label={`${reveals.filter((r) => r.error <= 0.1).length} of ${reveals.length} within 10%`}
-        >
-          {reveals.map((reveal) => squareFor(reveal.error)).join('')}
+        <p className="squares" aria-hidden="true">
+          {squares}
         </p>
 
         {summary ? (
@@ -88,15 +121,21 @@ export const Results = ({ game, reveals, summary }: ResultsProps) => {
         )}
       </section>
 
-      <ol className="results-list" aria-label="Your guesses">
+      <ol className="results-list" aria-label="Your answers">
         {reveals.map((reveal, index) => {
-          const round = game.rounds[index];
+          const round = game.rounds[productIndex(mode, index)];
           if (!round) return null;
+          const tone =
+            mode === 'pick'
+              ? reveal.correct
+                ? 'good'
+                : 'bad'
+              : guessVerdict(reveal.error).tone;
           return (
             <li key={round.id}>
               <button
                 type="button"
-                className={`result is-${guessVerdict(reveal.error).tone}`}
+                className={`result is-${tone}`}
                 onClick={() => openLink(reveal.sourceUrl)}
                 aria-label={`${round.name}: open in store`}
               >
@@ -129,7 +168,11 @@ export const Results = ({ game, reveals, summary }: ResultsProps) => {
             disabled={sharing || shared}
             onClick={share}
           >
-            {shared ? 'Score posted ✓' : sharing ? 'Posting…' : 'Post my score'}
+            {shared
+              ? 'Score posted ✓'
+              : sharing
+                ? 'Posting…'
+                : 'Post my score'}
           </button>
         ) : (
           <button
@@ -148,6 +191,13 @@ export const Results = ({ game, reveals, summary }: ResultsProps) => {
           Leaderboard
         </button>
       </div>
+      <button
+        type="button"
+        className="btn btn-quiet modes-link"
+        onClick={onModes}
+      >
+        {otherDone ? 'All games' : `Play ${MODE_NAME[otherMode]} too`}
+      </button>
       <p className="countdown">
         {game.day.isToday ? (
           <>
@@ -158,7 +208,9 @@ export const Results = ({ game, reveals, summary }: ResultsProps) => {
         )}
       </p>
 
-      {showBoard && <Leaderboard onClose={() => setShowBoard(false)} />}
+      {showBoard && (
+        <Leaderboard mode={mode} onClose={() => setShowBoard(false)} />
+      )}
     </div>
   );
 };

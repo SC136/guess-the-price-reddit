@@ -2,11 +2,13 @@ import './styles.css';
 
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { InitResponse, Reveal, Summary } from '../shared/api';
+import { productIndex, type InitResponse, type Mode } from '../shared/api';
 import { formatPoints, isCurrency, type Currency } from '../shared/format';
-import { guessVerdict } from '../shared/pricing';
+import { guessVerdict, ROUNDS_PER_DAY } from '../shared/pricing';
 import { Feedback } from './components/Feedback';
 import { GuessPad } from './components/GuessPad';
+import { ModeChooser } from './components/ModeChooser';
+import { PickAnswer } from './components/PickAnswer';
 import { ProductCard } from './components/Product';
 import { Results } from './components/Results';
 import { fetchInit, sendAnswer, toast } from './platform';
@@ -28,8 +30,8 @@ const startingCurrency = (saved: Currency | null): Currency => {
 const App = () => {
   const [game, setGame] = useState<InitResponse | null>(null);
   const [failed, setFailed] = useState(false);
-  const [reveals, setReveals] = useState<Reveal[]>([]);
-  const [summary, setSummary] = useState<Summary | null>(null);
+  // The mode being played, or null while the player is choosing one.
+  const [mode, setMode] = useState<Mode | null>(null);
   // True while the answer to the latest round is on screen, before "Next" is pressed.
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -39,20 +41,10 @@ const App = () => {
     fetchInit()
       .then((data) => {
         setGame(data);
-        setReveals(data.reveals);
-        setSummary(data.summary);
         setCurrency(startingCurrency(data.me.currency));
       })
       .catch(() => setFailed(true));
   }, []);
-
-  const index = reviewing ? reveals.length - 1 : reveals.length;
-  const nextImage = game?.rounds[index + 1]?.imageUrl;
-
-  // Warm the next photo so the following round appears instantly.
-  useEffect(() => {
-    if (nextImage) new Image().src = nextImage;
-  }, [nextImage]);
 
   if (failed) {
     return (
@@ -68,27 +60,6 @@ const App = () => {
     );
   }
 
-  const round = game.rounds[index];
-  if (!round) {
-    return <Results game={game} reveals={reveals} summary={summary} />;
-  }
-
-  const guess = async (price: number) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const result = await sendAnswer({ index, guess: price, currency });
-      setReveals((previous) => [...previous, result.reveal]);
-      setGame({ ...game, me: result.me });
-      if (result.summary) setSummary(result.summary);
-      setReviewing(true);
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Something went wrong.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const chooseCurrency = (next: Currency) => {
     setCurrency(next);
     try {
@@ -98,24 +69,93 @@ const App = () => {
     }
   };
 
-  const score = reveals.reduce((sum, reveal) => sum + reveal.points, 0);
-  const current = reviewing ? reveals[index] : undefined;
+  if (mode === null) {
+    return (
+      <ModeChooser
+        game={game}
+        onPick={(picked) => {
+          setMode(picked);
+          setReviewing(false);
+        }}
+      />
+    );
+  }
+
+  const modeReveals = game.reveals[mode];
+  const total = ROUNDS_PER_DAY;
+  const finished = !reviewing && modeReveals.length >= total;
+
+  if (finished) {
+    return (
+      <Results
+        game={game}
+        mode={mode}
+        reveals={modeReveals}
+        summary={game.summaries[mode]}
+        onModes={() => setMode(null)}
+      />
+    );
+  }
+
+  const index = reviewing ? modeReveals.length - 1 : modeReveals.length;
+  const round = game.rounds[productIndex(mode, index)];
+  if (!round) return null;
+  const current = reviewing ? modeReveals[index] : undefined;
+  const score = modeReveals.reduce((sum, reveal) => sum + reveal.points, 0);
+  const showHint =
+    index === 0 && modeReveals.length === 0 && game.me.games === 0;
+
+  const answer = async (guess: number) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await sendAnswer({ mode, index, guess, currency });
+      setGame((previous) => {
+        if (!previous) return previous;
+        return {
+          ...previous,
+          me: result.me,
+          reveals: {
+            ...previous.reveals,
+            [mode]: [...previous.reveals[mode], result.reveal],
+          },
+          summaries: result.summary
+            ? { ...previous.summaries, [mode]: result.summary }
+            : previous.summaries,
+        };
+      });
+      setReviewing(true);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="screen">
       <header className="hud">
+        <button
+          type="button"
+          className="btn btn-quiet hud-back"
+          onClick={() => setMode(null)}
+          disabled={busy || modeReveals.length > 0}
+          aria-label="Back to the game choice"
+        >
+          ‹ Games
+        </button>
         <span className="hud-day num">
-          {index + 1} of {game.rounds.length}
+          {index + 1} of {total}
         </span>
         <div className="steps" aria-hidden="true">
-          {game.rounds.map((item, i) => {
-            const done = reveals[i];
+          {Array.from({ length: total }, (_, i) => {
+            const done = modeReveals[i];
             const state = done
-              ? `is-${guessVerdict(done.error).tone}`
+              ? `is-${mode === 'pick' ? (done.correct ? 'good' : 'bad') : guessVerdict(done.error).tone}`
               : i === index
                 ? 'is-now'
                 : '';
-            return <span key={item.id} className={`step ${state}`} />;
+            return <span key={i} className={`step ${state}`} />;
           })}
         </div>
         <span className="num">{formatPoints(score)} pts</span>
@@ -126,18 +166,29 @@ const App = () => {
       {current ? (
         <Feedback
           key={`feedback-${round.id}`}
+          mode={mode}
           reveal={current}
-          isLast={index + 1 >= game.rounds.length}
+          isLast={index + 1 >= total}
           onNext={() => setReviewing(false)}
+        />
+      ) : mode === 'pick' ? (
+        <PickAnswer
+          key={`pick-${round.id}`}
+          options={round.options[currency]}
+          currency={currency}
+          busy={busy}
+          showHint={showHint}
+          onCurrency={chooseCurrency}
+          onPick={answer}
         />
       ) : (
         <GuessPad
           key={`pad-${round.id}`}
           busy={busy}
-          showHint={index === 0 && game.me.games === 0}
+          showHint={showHint}
           currency={currency}
           onCurrency={chooseCurrency}
-          onGuess={guess}
+          onGuess={answer}
         />
       )}
     </div>
