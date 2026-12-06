@@ -131,30 +131,39 @@ export const Results = ({
                 ? 'good'
                 : 'bad'
               : guessVerdict(reveal.error).tone;
+          const content = (
+            <>
+              <ProductImage
+                src={round.imageUrl}
+                alt=""
+                className="result-thumb"
+              />
+              <span className="result-text">
+                <strong>{round.name}</strong>
+                <span className="num">
+                  You {formatPrice(reveal.guess, reveal.currency)} · Actual{' '}
+                  {formatPrice(reveal.actual, reveal.currency)}
+                </span>
+              </span>
+              <span className="result-points num">
+                +{formatPoints(reveal.points)}
+              </span>
+            </>
+          );
           return (
             <li key={round.id}>
-              <button
-                type="button"
-                className={`result is-${tone}`}
-                onClick={() => openLink(reveal.sourceUrl)}
-                aria-label={`${round.name}: open in store`}
-              >
-                <ProductImage
-                  src={round.imageUrl}
-                  alt=""
-                  className="result-thumb"
-                />
-                <span className="result-text">
-                  <strong>{round.name}</strong>
-                  <span className="num">
-                    You {formatPrice(reveal.guess, reveal.currency)} · Actual{' '}
-                    {formatPrice(reveal.actual, reveal.currency)}
-                  </span>
-                </span>
-                <span className="result-points num">
-                  +{formatPoints(reveal.points)}
-                </span>
-              </button>
+              {reveal.sourceUrl ? (
+                <button
+                  type="button"
+                  className={`result is-${tone}`}
+                  onClick={() => openLink(reveal.sourceUrl)}
+                  aria-label={`${round.name}: open in store`}
+                >
+                  {content}
+                </button>
+              ) : (
+                <div className={`result is-${tone}`}>{content}</div>
+              )}
             </li>
           );
         })}

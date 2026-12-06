@@ -13,18 +13,27 @@ export type Product = {
 };
 
 const CATALOG = 'catalog';
-const SEEDED = 'catalog:seeded';
+const SEED_VERSION = 'catalog:seedVersion';
 
-/** Loads the starter products the first time the catalog is touched in a subreddit. */
+/**
+ * Ensures all starter products exist in Redis without overwriting already-stored entries
+ * or moderator-added products. Re-syncs whenever the starter product IDs change.
+ */
 const seedOnce = async (): Promise<void> => {
-  if (await redis.get(SEEDED)) return;
-  const fields: Record<string, string> = {};
+  const version = seedProducts.map((product) => product.id).join(',');
+  if ((await redis.get(SEED_VERSION)) === version) return;
+
+  const existing = await redis.hGetAll(CATALOG);
+  const missing: Record<string, string> = {};
   for (const product of seedProducts) {
-    fields[product.id] = JSON.stringify(product);
+    if (!existing[product.id]) {
+      missing[product.id] = JSON.stringify(product);
+    }
   }
-  // Writing the same starter products twice is harmless, so a rare overlap is fine.
-  await redis.hSet(CATALOG, fields);
-  await redis.set(SEEDED, '1');
+  if (Object.keys(missing).length > 0) {
+    await redis.hSet(CATALOG, missing);
+  }
+  await redis.set(SEED_VERSION, version);
 };
 
 export const listProducts = async (): Promise<Product[]> => {

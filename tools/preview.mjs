@@ -5,6 +5,19 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
+import { seedProducts } from '../src/server/core/seed.ts';
+import { fromRupees, isCurrency, USD_RATE } from '../src/shared/format.ts';
+import { generateOptions } from '../src/shared/options.ts';
+import {
+  MAX_POINTS,
+  PICK_CHOICES,
+  PICK_POINTS,
+  PRODUCTS_PER_DAY,
+  ROUNDS_PER_DAY,
+  scoreGuess,
+  validGuess,
+} from '../src/shared/pricing.ts';
+import { seededRandom, shuffle } from '../src/shared/random.ts';
 
 const ROOT = join(import.meta.dirname, '..', 'dist', 'client');
 const PORT = Number(process.env.PORT ?? 5179);
@@ -19,129 +32,264 @@ const TYPES = {
   '.svg': 'image/svg+xml',
 };
 
-const seedSource = await readFile(
-  join(import.meta.dirname, '..', 'src', 'server', 'core', 'seed.ts'),
-  'utf8'
+const today = new Date().toISOString().slice(0, 10);
+const rounds = shuffle(seedProducts, seededRandom(today)).slice(
+  0,
+  PRODUCTS_PER_DAY
 );
-// seed.ts holds one array literal; read it as JavaScript so its formatting doesn't matter.
-const products = new Function(
-  'return ' + seedSource.slice(seedSource.indexOf('= [') + 2).replace(/;\s*$/, '')
-)();
-const rounds = products.filter((_, i) => [1, 6, 2, 11, 9].includes(i));
-const USER = 'preview_player';
-const answers = [];
-// Pretend other people have played, so the crowd line and leaderboard have something to show.
-const others = ['price_hawk', 'lakh_lord', 'window_shopper', 'cart_abandoner', 'mrp_maven', 'haggle_queen'];
-const spread = [0.55, 0.8, 0.95, 1.2, 1.6, 2.4];
 
-const score = (guess, actual) => {
-  const error = Math.abs(guess - actual) / actual;
-  return { error, points: Math.round(1000 * Math.max(0, 1 - error) ** 2) };
+const optionsFor = (index, currency) => {
+  const product = rounds[index];
+  if (!product) return [];
+  const actual = fromRupees(product.price, currency, USD_RATE);
+  return generateOptions(
+    actual,
+    PICK_CHOICES,
+    seededRandom(`${today}:${index}:${currency}`)
+  );
 };
-const otherTotal = (i) =>
-  rounds.reduce((sum, r) => sum + score(r.price * spread[i], r.price).points, 0);
 
-const RATE = 94;
-const reveal = (index, guess, currency = 'INR') => {
-  const real = rounds[index];
-  const product = {
-    ...real,
-    price: currency === 'USD' ? Math.max(1, Math.round(real.price / RATE)) : real.price,
+const publicRounds = rounds.map(
+  ({ id, name, description, category, imageUrl }, index) => ({
+    id,
+    name,
+    description,
+    category,
+    imageUrl,
+    options: {
+      INR: optionsFor(index, 'INR'),
+      USD: optionsFor(index, 'USD'),
+    },
+  })
+);
+
+const USER = 'preview_player';
+const answers = { pick: [], exact: [] };
+const shared = { pick: false, exact: false };
+
+// Pretend other people have played, so the crowd line and leaderboard have something to show.
+const others = [
+  'price_hawk',
+  'lakh_lord',
+  'window_shopper',
+  'cart_abandoner',
+  'mrp_maven',
+  'haggle_queen',
+];
+const spread = [0.55, 0.8, 0.95, 1.2, 1.6, 2.4];
+const pickCounts = [3, 4, 2, 5, 1, 3];
+
+const isMode = (value) => value === 'pick' || value === 'exact';
+const productIndex = (mode, index) =>
+  mode === 'pick' ? index : index + ROUNDS_PER_DAY;
+
+const otherDayScore = (mode, i) => {
+  if (mode === 'pick') return (pickCounts[i] ?? 0) * PICK_POINTS;
+  return rounds
+    .slice(ROUNDS_PER_DAY)
+    .reduce(
+      (sum, round) =>
+        sum + scoreGuess(round.price * (spread[i] ?? 1), round.price).points,
+      0
+    );
+};
+
+const board = (mode, scope = 'day') => {
+  const factor = scope === 'all' ? 4 : 1;
+  const rows = others.map((username, i) => ({
+    username,
+    score: otherDayScore(mode, i) * factor,
+  }));
+  const mine = answers[mode];
+  if (mine.length === ROUNDS_PER_DAY) {
+    const myDayScore = mine.reduce((sum, reveal) => sum + reveal.points, 0);
+    rows.push({
+      username: USER,
+      score: myDayScore + (scope === 'all' ? myDayScore * 2 : 0),
+    });
+  }
+  return rows
+    .sort((a, b) => b.score - a.score)
+    .map((row, i) => ({ rank: i + 1, ...row }));
+};
+
+const summary = (mode) => {
+  if (answers[mode].length < ROUNDS_PER_DAY) return null;
+  const rows = board(mode, 'day');
+  const meRow = rows.find((row) => row.username === USER);
+  if (!meRow) return null;
+  return {
+    total: meRow.score,
+    max: ROUNDS_PER_DAY * (mode === 'pick' ? PICK_POINTS : MAX_POINTS),
+    rank: meRow.rank,
+    players: rows.length,
+    beat:
+      rows.length > 1
+        ? Math.round(((rows.length - meRow.rank) / (rows.length - 1)) * 100)
+        : null,
+    shared: shared[mode],
   };
-  const mine = score(guess, product.price);
-  const beaten = spread.filter((f) => score(product.price * f, product.price).points < mine.points).length;
+};
+
+const me = () => {
+  const games =
+    Number(answers.pick.length === ROUNDS_PER_DAY) +
+    Number(answers.exact.length === ROUNDS_PER_DAY);
+  return {
+    username: USER,
+    streak: games > 0 ? 4 : 3,
+    bestStreak: 6,
+    games,
+    currency: null,
+  };
+};
+
+const makeReveal = (mode, index, guess, currency) => {
+  const product = rounds[productIndex(mode, index)];
+  const actual = fromRupees(product.price, currency, USD_RATE);
+  if (mode === 'pick') {
+    const { direction } = scoreGuess(guess, actual);
+    const correct = guess === actual;
+    return {
+      currency,
+      guess,
+      actual,
+      points: correct ? PICK_POINTS : 0,
+      error: Math.abs(guess - actual) / actual,
+      direction,
+      correct,
+      sourceUrl: product.sourceUrl,
+      crowd: null,
+    };
+  }
+  const scored = scoreGuess(guess, actual);
+  const beaten = spread.filter(
+    (factor) => scoreGuess(actual * factor, actual).points < scored.points
+  ).length;
   return {
     currency,
     guess,
-    actual: product.price,
-    ...mine,
-    direction: guess > product.price ? 'high' : guess < product.price ? 'low' : 'exact',
+    actual,
+    ...scored,
+    correct: guess === actual,
     sourceUrl: product.sourceUrl,
     crowd: {
       players: others.length + 1,
       beat: Math.round((beaten / others.length) * 100),
-      median: Math.round(product.price * 0.95),
+      median: Math.max(1, Math.round(actual * 0.95)),
     },
   };
 };
-const board = () => {
-  const rows = others.map((username, i) => ({ username, score: otherTotal(i) }));
-  if (answers.length === rounds.length) {
-    rows.push({ username: USER, score: answers.reduce((s, a) => s + a.points, 0) });
-  }
-  return rows.sort((a, b) => b.score - a.score).map((row, i) => ({ rank: i + 1, ...row }));
-};
-const summary = () => {
-  if (answers.length < rounds.length) return null;
-  const rows = board();
-  const me = rows.find((row) => row.username === USER);
-  return {
-    total: me.score,
-    max: rounds.length * 1000,
-    rank: me.rank,
-    players: rows.length,
-    beat: Math.round(((rows.length - me.rank) / (rows.length - 1)) * 100),
-    shared: false,
-  };
-};
-const me = () => ({
-  username: USER,
-  streak: answers.length === rounds.length ? 4 : 3,
-  bestStreak: 6,
-  games: 0,
-  currency: null,
-});
 
-const api = async (req, url) => {
-  const body = await new Promise((resolve) => {
+const fail = (status, message) => ({ status, body: { status: 'error', message } });
+const ok = (body) => ({ status: 200, body });
+
+const readBody = (req) =>
+  new Promise((resolve) => {
     let raw = '';
     req.on('data', (chunk) => (raw += chunk));
-    req.on('end', () => resolve(raw ? JSON.parse(raw) : {}));
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        resolve({});
+      }
+    });
   });
+
+const api = async (req, url) => {
+  const body = await readBody(req);
+
   if (url.pathname === '/api/init') {
-    return {
-      day: { date: new Date().toISOString().slice(0, 10), number: 12, isToday: true },
-      rounds: rounds.map(({ id, name, description, category, imageUrl }) => ({
-        id, name, description, category, imageUrl,
-      })),
+    return ok({
+      day: { date: today, number: 12, isToday: true },
+      rounds: publicRounds,
       reveals: answers,
       me: me(),
-      playersToday: others.length,
-      summary: summary(),
-    };
+      players: {
+        pick: others.length + (answers.pick.length === ROUNDS_PER_DAY ? 1 : 0),
+        exact: others.length + (answers.exact.length === ROUNDS_PER_DAY ? 1 : 0),
+      },
+      summaries: {
+        pick: summary('pick'),
+        exact: summary('exact'),
+      },
+    });
   }
+
   if (url.pathname === '/api/answer') {
-    answers.push(reveal(body.index, body.guess, body.currency));
-    return { reveal: answers.at(-1), me: me(), summary: summary() };
+    if (!isMode(body.mode)) return fail(400, 'Unknown game mode.');
+    const mode = body.mode;
+    const currency = isCurrency(body.currency) ? body.currency : 'INR';
+    const guess = validGuess(body.guess);
+    const index = typeof body.index === 'number' ? body.index : -1;
+    if (guess === null || !Number.isInteger(index) || index < 0) {
+      return fail(400, 'Enter a whole price above zero.');
+    }
+    const target = productIndex(mode, index);
+    if (index >= ROUNDS_PER_DAY || !rounds[target]) {
+      return fail(400, 'That round does not exist.');
+    }
+    if (index !== answers[mode].length) {
+      return fail(409, 'That round was already answered.');
+    }
+    if (mode === 'pick' && !publicRounds[target].options[currency].includes(guess)) {
+      return fail(400, 'Pick one of the four prices.');
+    }
+    const reveal = makeReveal(mode, index, guess, currency);
+    answers[mode].push(reveal);
+    return ok({ reveal, me: me(), summary: summary(mode) });
   }
+
   if (url.pathname === '/api/leaderboard') {
-    const top = board();
-    return {
-      scope: url.searchParams.get('scope') ?? 'day',
+    const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'day';
+    const requested = url.searchParams.get('mode');
+    const mode = isMode(requested) ? requested : 'exact';
+    const top = board(mode, scope);
+    return ok({
+      scope,
+      mode,
       top,
       me: top.find((row) => row.username === USER) ?? null,
       players: top.length,
-    };
+    });
   }
-  if (url.pathname === '/api/share') return { ok: true, message: 'Posted to the comments.' };
-  if (url.pathname === '/api/reset') return { ok: (answers.length = 0) === 0 };
-  return null;
+
+  if (url.pathname === '/api/share') {
+    if (!isMode(body.mode)) return fail(400, 'Unknown game mode.');
+    shared[body.mode] = true;
+    return ok({ ok: true, message: 'Posted to the comments.' });
+  }
+
+  if (url.pathname === '/api/reset') {
+    answers.pick.length = 0;
+    answers.exact.length = 0;
+    shared.pick = false;
+    shared.exact = false;
+    return ok({ ok: true });
+  }
+
+  return fail(404, 'Not found');
 };
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
   try {
     if (url.pathname.startsWith('/api/')) {
-      const data = await api(req, url);
-      res.writeHead(data ? 200 : 404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(data ?? { status: 'error', message: 'Not found' }));
+      const { status, body } = await api(req, url);
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(body));
       return;
     }
     const path = normalize(url.pathname === '/' ? '/splash.html' : url.pathname);
     const file = await readFile(join(ROOT, path));
-    res.writeHead(200, { 'Content-Type': TYPES[extname(path)] ?? 'application/octet-stream' });
+    res.writeHead(200, {
+      'Content-Type': TYPES[extname(path)] ?? 'application/octet-stream',
+    });
     res.end(file);
   } catch {
     res.writeHead(404).end('Not found');
   }
-}).listen(PORT, () => console.log(`Preview at http://localhost:${PORT}/splash.html`));
+}).listen(PORT, () =>
+  console.log(`Preview at http://localhost:${PORT}/splash.html`)
+);

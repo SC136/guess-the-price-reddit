@@ -118,14 +118,18 @@ export const Feedback = ({ mode, reveal, isLast, onNext }: FeedbackProps) => {
         </>
       )}
 
-      <div className="feedback-actions">
-        <button
-          type="button"
-          className="btn btn-quiet"
-          onClick={() => openLink(reveal.sourceUrl)}
-        >
-          {storeName(reveal.sourceUrl)} ↗
-        </button>
+      <div
+        className={`feedback-actions${reveal.sourceUrl ? '' : ' is-single'}`}
+      >
+        {reveal.sourceUrl && (
+          <button
+            type="button"
+            className="btn btn-quiet"
+            onClick={() => openLink(reveal.sourceUrl)}
+          >
+            {storeName(reveal.sourceUrl)} ↗
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-primary"
